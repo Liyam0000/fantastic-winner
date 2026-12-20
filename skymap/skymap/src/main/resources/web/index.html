@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkyMap</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root { --bg:#14171c; --panel:#1b2027; --line:#2b323c; --text:#e6e9ee; --dim:#8b95a3; --accent:#4cc2ff; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font:14px system-ui, sans-serif; }
+  #app { display:flex; height:100%; }
+  #side { width:240px; background:var(--panel); border-right:1px solid var(--line); padding:14px; overflow:auto; flex-shrink:0; }
+  #map { flex:1; background:#0b0d10; image-rendering:pixelated; }
+  .leaflet-tile { image-rendering:pixelated; }
+  h1 { font-size:16px; margin:0 0 2px; } .sub { color:var(--dim); font-size:12px; margin-bottom:14px; }
+  h2 { font-size:11px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim); margin:18px 0 6px; }
+  select { width:100%; padding:6px; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; }
+  label { display:flex; gap:8px; align-items:center; padding:3px 0; cursor:pointer; }
+  .player { padding:6px 8px; border-radius:6px; cursor:pointer; border:1px solid transparent; }
+  .player:hover { background:var(--bg); border-color:var(--line); }
+  .player small { display:block; color:var(--dim); font-size:11px; }
+  #coords { position:absolute; left:254px; bottom:10px; z-index:1000; background:rgba(20,23,28,.85); padding:4px 8px; border-radius:6px; font:12px ui-monospace, monospace; }
+  .empty { color:var(--dim); font-size:12px; }
+  @media (max-width:640px) { #side { display:none; } #coords { left:10px; } }
+  .leaflet-tooltip { background:rgba(20,23,28,.92); color:#fff; border:1px solid #2b323c; box-shadow:none; }
+  .leaflet-tooltip-top:before { border-top-color:#2b323c; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <h1 id="title">SkyMap</h1>
+    <div class="sub">Carte en direct</div>
+    <h2>Dimension</h2>
+    <select id="dim"></select>
+    <h2>Calques</h2>
+    <label><input type="checkbox" id="tPlayers" checked> Joueurs</label>
+    <label><input type="checkbox" id="tAtc" checked> Pistes &amp; balises</label>
+    <label><input type="checkbox" id="tAir" checked> Avions</label>
+    <h2>Avions en vol</h2>
+    <div id="aircraft"><div class="empty">Aucun avion</div></div>
+    <h2>Joueurs</h2>
+    <div id="players"><div class="empty">Aucun joueur</div></div>
+  </aside>
+  <div id="map"></div>
+  <div id="coords">X: – Z: –</div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function () {
+  var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); };
+  var ll = function (x, z) { return [-z, x]; };
+  var cfg = null, dim = null, tiles = null, ver = 0;
+  var players = [], markers = [], aircraft = [], trails = {};
+  var playerLayer = L.layerGroup(), atcLayer = L.layerGroup(), airLayer = L.layerGroup();
+  var map = L.map('map', { crs: L.CRS.Simple, minZoom: -4, maxZoom: 3, zoomControl: true, attributionControl: false });
+  playerLayer.addTo(map); atcLayer.addTo(map); airLayer.addTo(map);
+
+  function get(url) { return fetch(url, { cache: 'no-store' }).then(function (r) { return r.json(); }); }
+
+  function setDim(key, fly) {
+    dim = key;
+    if (tiles) map.removeLayer(tiles);
+    tiles = L.tileLayer('tiles/' + key + '/{z}/{x}_{y}.png?v={v}', {
+      tileSize: 256, minNativeZoom: -4, maxNativeZoom: 0, minZoom: -4, maxZoom: 3, noWrap: true, v: function () { return ver; }
+    });
+    tiles.options.v = ver;
+    tiles.addTo(map);
+    if (fly) {
+      var d = cfg.dims.filter(function (x) { return x.key === key; })[0];
+      map.setView(ll(d.spawnX, d.spawnZ), 0);
+    }
+    trails = {};
+    drawMarkers(); drawPlayers(); drawAircraft();
+  }
+
+  function refreshTiles() {
+    ver++;
+    if (tiles) { tiles.options.v = ver; tiles.redraw(); }
+  }
+
+  function drawPlayers() {
+    playerLayer.clearLayers();
+    var box = document.getElementById('players');
+    var list = players;
+    box.innerHTML = list.length ? '' : '<div class="empty">Aucun joueur</div>';
+    list.forEach(function (p) {
+      var el = document.createElement('div');
+      el.className = 'player';
+      el.innerHTML = esc(p.name) + '<small>' + esc(p.dim.replace('minecraft_', '')) + ' · ' + p.x + ', ' + p.y + ', ' + p.z + '</small>';
+      el.onclick = function () {
+        if (p.dim !== dim) { document.getElementById('dim').value = p.dim; setDim(p.dim, false); }
+        map.setView(ll(p.x, p.z), Math.max(map.getZoom(), 0));
+      };
+      box.appendChild(el);
+      if (p.dim !== dim) return;
+      var tip = '<b>' + esc(p.name) + '</b><br>' + p.x + ', ' + p.y + ', ' + p.z + (p.weather ? '<br>' + esc(p.weather) : '');
+      L.circleMarker(ll(p.x, p.z), { radius: 6, color: '#fff', weight: 2, fillColor: '#4cc2ff', fillOpacity: 1 })
+        .bindTooltip(tip, { direction: 'top' }).addTo(playerLayer);
+      L.marker(ll(p.x, p.z), { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0],
+        html: '<div style="transform:translate(10px,-8px);color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;font-size:12px;white-space:nowrap">' + esc(p.name) + '</div>' }) }).addTo(playerLayer);
+    });
+  }
+
+  function drawMarkers() {
+    atcLayer.clearLayers();
+    markers.forEach(function (m) {
+      if (m.dim !== dim) return;
+      if (m.type === 'runway') {
+        var line = L.polyline([ll(m.ax, m.az), ll(m.bx, m.bz)], { color: '#ffb02e', weight: 5, opacity: .9 })
+          .bindTooltip('Piste ' + esc(m.name)).addTo(atcLayer);
+      } else if (m.type === 'beacon') {
+        L.circleMarker(ll(m.x, m.z), { radius: 6, color: '#fff', weight: 2, fillColor: '#ff5a5a', fillOpacity: 1 })
+          .bindTooltip('NDB ' + esc(m.name) + '<br>' + m.x + ', ' + m.z).addTo(atcLayer);
+      }
+    });
+  }
+
+  var PLANE = '<svg viewBox="0 0 24 24" width="28" height="28"><path d="M12 1.5l1.6 7.2 8.4 5.3v2.2l-8.4-2.2.4 5.2 2.4 1.7V22L12 20.7 7.6 22v-1.5l2.4-1.7.4-5.2L2 15.7v-2.2l8.4-5.3z" fill="#7dff9a" stroke="#0b0d10" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+  function drawAircraft() {
+    airLayer.clearLayers();
+    var box = document.getElementById('aircraft');
+    box.innerHTML = aircraft.length ? '' : '<div class="empty">Aucun avion</div>';
+    var seen = {};
+    aircraft.forEach(function (a) {
+      seen[a.id] = true;
+      var el = document.createElement('div');
+      el.className = 'player';
+      var crew = a.crew && a.crew.length ? a.crew.join(', ') : 'sans pilote';
+      el.innerHTML = esc(a.name) + '<small>' + esc(crew) + ' · ' + a.altFt + ' ft · ' + a.speedKt + ' kt · cap ' + a.heading + '°</small>';
+      el.onclick = function () {
+        if (a.dim !== dim) { document.getElementById('dim').value = a.dim; setDim(a.dim, false); }
+        map.setView(ll(a.x, a.z), Math.max(map.getZoom(), 0));
+      };
+      box.appendChild(el);
+      var t = trails[a.id] = trails[a.id] || [];
+      var last = t[t.length - 1];
+      if (!last || last[0] !== -a.z || last[1] !== a.x) t.push(ll(a.x, a.z));
+      if (t.length > 80) t.shift();
+      if (a.dim !== dim) return;
+      L.polyline(t, { color: '#7dff9a', weight: 2, opacity: .55, dashArray: '4 4', interactive: false }).addTo(airLayer);
+      var tip = '<b>' + esc(a.name) + '</b><br>' + esc(crew) + '<br>' + a.altFt + ' ft · ' + a.speedKt + ' kt<br>cap ' + a.heading + '°';
+      L.marker(ll(a.x, a.z), { icon: L.divIcon({ className: '', iconSize: [28, 28], iconAnchor: [14, 14],
+        html: '<div style="transform:rotate(' + a.heading + 'deg);width:28px;height:28px">' + PLANE + '</div>' }), zIndexOffset: 1000 })
+        .bindTooltip(tip, { direction: 'top', offset: [0, -12] }).addTo(airLayer);
+    });
+    Object.keys(trails).forEach(function (k) { if (!seen[k]) delete trails[k]; });
+  }
+
+  function pollAircraft() { get('api/aircraft.json').then(function (d) { aircraft = d; drawAircraft(); }).catch(function () {}); }
+  function pollPlayers() { get('api/players.json').then(function (d) { players = d; drawPlayers(); }).catch(function () {}); }
+  function pollMarkers() { get('api/markers.json').then(function (d) { markers = d; drawMarkers(); }).catch(function () {}); }
+
+  document.getElementById('dim').onchange = function (e) { setDim(e.target.value, true); };
+  document.getElementById('tPlayers').onchange = function (e) { e.target.checked ? playerLayer.addTo(map) : map.removeLayer(playerLayer); };
+  document.getElementById('tAir').onchange = function (e) { e.target.checked ? airLayer.addTo(map) : map.removeLayer(airLayer); };
+  document.getElementById('tAtc').onchange = function (e) { e.target.checked ? atcLayer.addTo(map) : map.removeLayer(atcLayer); };
+  map.on('mousemove', function (e) {
+    document.getElementById('coords').textContent = 'X: ' + Math.round(e.latlng.lng) + '  Z: ' + Math.round(-e.latlng.lat);
+  });
+
+  get('api/config.json').then(function (c) {
+    cfg = c;
+    document.getElementById('title').textContent = c.name || 'SkyMap';
+    var sel = document.getElementById('dim');
+    c.dims.forEach(function (d) {
+      var o = document.createElement('option'); o.value = d.key; o.textContent = d.name; sel.appendChild(o);
+    });
+    var first = c.dims.filter(function (d) { return d.key === 'minecraft_overworld'; })[0] || c.dims[0];
+    sel.value = first.key;
+    setDim(first.key, true);
+    pollPlayers(); pollMarkers(); pollAircraft();
+    setInterval(pollPlayers, 2000);
+    setInterval(pollAircraft, 1000);
+    setInterval(pollMarkers, 10000);
+    setInterval(refreshTiles, 15000);
+  });
+})();
+</script>
+</body>
+</html>

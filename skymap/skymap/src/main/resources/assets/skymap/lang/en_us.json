@@ -1,0 +1,12 @@
+{
+  "key.skymap.open": "Open map",
+  "key.categories.skymap": "SkyMap",
+  "skymap.screen.title": "Map",
+  "skymap.no_server": "This server doesn't have SkyMap.",
+  "skymap.btn.players": "Players",
+  "skymap.btn.aircraft": "Aircraft",
+  "skymap.btn.transit": "Transit",
+  "skymap.btn.atc": "Runways",
+  "skymap.btn.dim": "Dimension",
+  "skymap.btn.me": "Me"
+}

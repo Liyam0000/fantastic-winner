@@ -1,0 +1,12 @@
+{
+  "key.skymap.open": "Ouvrir la carte",
+  "key.categories.skymap": "SkyMap",
+  "skymap.screen.title": "Carte",
+  "skymap.no_server": "Le serveur n'a pas SkyMap.",
+  "skymap.btn.players": "Joueurs",
+  "skymap.btn.aircraft": "Avions",
+  "skymap.btn.transit": "Metro",
+  "skymap.btn.atc": "Pistes",
+  "skymap.btn.dim": "Dimension",
+  "skymap.btn.me": "Moi"
+}
